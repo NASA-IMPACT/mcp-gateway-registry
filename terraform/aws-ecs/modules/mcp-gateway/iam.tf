@@ -187,7 +187,7 @@ resource "aws_iam_policy" "ecs_exec_task_execution" {
           "logs:DescribeLogStreams",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:*:*"
+        Resource = "arn:${data.aws_partition.current.partition}:logs:*:*:*"
       }
     ]
   })
@@ -291,7 +291,7 @@ resource "aws_iam_policy" "cognito_iam_read" {
           "cognito-idp:ListUsers",
           "cognito-idp:AdminListGroupsForUser"
         ]
-        Resource = "arn:aws:cognito-idp:*:*:userpool/${var.cognito_user_pool_id}"
+        Resource = "arn:${data.aws_partition.current.partition}:cognito-idp:*:*:userpool/${var.cognito_user_pool_id}"
       }
     ]
   })
