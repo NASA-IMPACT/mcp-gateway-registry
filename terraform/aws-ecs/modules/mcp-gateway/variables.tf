@@ -2579,3 +2579,12 @@ variable "openapi_mcp_extra_env" {
     error_message = "openapi_mcp_extra_env must not override Terraform-managed variables (the OPENAPI_MCP_* container settings, the APP_LOG_* settings, HOST, PORT, BUILD_VERSION, the SSRF guard variables, or the forward-proxy variables, which come from registry_extra_env)."
   }
 }
+
+variable "deployment_circuit_breaker" {
+  description = "ECS deployment circuit breaker for the registry, auth-server and mcpgw services. With rollback enabled, a deployment whose tasks fail health checks is reverted to the last healthy task definition automatically. Null leaves the AWS default (disabled)."
+  type = object({
+    enable   = bool
+    rollback = bool
+  })
+  default = null
+}
