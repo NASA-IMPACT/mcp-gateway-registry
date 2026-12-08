@@ -1609,6 +1609,12 @@ module "ecs_service_registry" {
           name  = "MCP_TOOLS_LIST_FILTER_ENABLED"
           value = tostring(var.mcp_tools_list_filter_enabled)
         },
+        # The registry renders the /mcp-proxy/ nginx blocks; proxy_read_timeout
+        # is derived from this, so the auth-server's hop cannot outlive nginx.
+        {
+          name  = "MCP_PROXY_TIMEOUT"
+          value = tostring(var.mcp_proxy_timeout)
+        },
         {
           name  = "TOOL_FILTER_AUDIT_LOG_LEVEL"
           value = var.tool_filter_audit_log_level

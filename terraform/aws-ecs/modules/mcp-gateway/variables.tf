@@ -1601,7 +1601,7 @@ variable "mcp_proxy_max_body_bytes" {
 }
 
 variable "mcp_proxy_timeout" {
-  description = "Timeout (seconds) for the auth-server proxy hop's upstream MCP request. Raise for servers with long-running tools. Minimum 1. Default 30. Values above 60 also require raising proxy_read_timeout on the generated /mcp-proxy/ nginx blocks (they inherit nginx's 60s default)."
+  description = "Timeout (seconds) for the auth-server proxy hop's upstream MCP request, response included. Raise for servers with long-running tools. Minimum 1. Default 30. The registry derives the generated /mcp-proxy/ nginx proxy_read_timeout from the same value, so no separate nginx change is needed; above the ALB idle timeout, also raise alb_idle_timeout for servers whose responses are buffered rather than streamed."
   type        = number
   default     = 30
 }
@@ -2333,4 +2333,19 @@ variable "deployment_circuit_breaker" {
     rollback = bool
   })
   default = null
+}
+
+# An idle timer, reset by every byte: a streaming MCP response with SSE
+# keep-alives stays under it regardless of how long the tool runs. It bounds a
+# silent connection, so it only needs to exceed mcp_proxy_timeout when a
+# response is buffered rather than streamed.
+variable "alb_idle_timeout" {
+  description = "Seconds the ALB keeps an idle connection open. Must exceed mcp_proxy_timeout for buffered MCP responses."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.alb_idle_timeout >= 1 && var.alb_idle_timeout <= 4000
+    error_message = "alb_idle_timeout must be between 1 and 4000 seconds (the AWS limit)."
+  }
 }
