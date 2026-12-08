@@ -66,6 +66,7 @@ module "alb" {
   load_balancer_type         = "application"
   internal                   = var.alb_scheme == "internal"
   enable_deletion_protection = false
+  idle_timeout               = var.alb_idle_timeout
 
   vpc_id  = var.vpc_id
   subnets = var.alb_scheme == "internal" ? var.private_subnet_ids : var.public_subnet_ids

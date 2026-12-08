@@ -1656,6 +1656,12 @@ module "ecs_service_registry" {
           name  = "TOOL_FETCH_MAX_CONCURRENCY"
           value = tostring(var.tool_fetch_max_concurrency)
         },
+        # The registry renders the /mcp-proxy/ nginx blocks; proxy_read_timeout
+        # is derived from this, so the auth-server's hop cannot outlive nginx.
+        {
+          name  = "MCP_PROXY_TIMEOUT"
+          value = tostring(var.mcp_proxy_timeout)
+        },
         {
           name  = "TOOL_FILTER_AUDIT_LOG_LEVEL"
           value = var.tool_filter_audit_log_level
