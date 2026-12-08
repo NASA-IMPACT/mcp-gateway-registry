@@ -20,7 +20,7 @@ import sys
 import time
 import urllib.parse
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -9119,6 +9119,166 @@ async def _authorize_forwarded_mcp_body(
     )
 
 
+def _mcp_response_headers(
+    upstream_headers: Mapping[str, str],
+    *,
+    status_code: int,
+    egress_token_injected: bool,
+    server_name: str,
+) -> dict[str, str]:
+    """Allowlist the upstream response headers, dropping a misleading 401 challenge.
+
+    Egress trust boundary: when we injected a vaulted egress token and the
+    upstream still 401s, the token is bad/insufficient (e.g. a Slack bot token
+    where mcp.slack.com requires a user token). The upstream's WWW-Authenticate
+    advertises the UPSTREAM's resource_metadata; relaying it makes the MCP
+    client chase the upstream's PRM and fail the cross-resource check against
+    the gateway URL it connected to. Drop it so the client does not see a
+    foreign resource identifier. (Re-consent is surfaced on the token-requiring
+    methods via the URL-mode elicitation, not via this passthrough 401.)
+    """
+    headers = _select_forwarded_response_headers(upstream_headers)
+    if egress_token_injected and status_code == 401:
+        for key in [k for k in headers if k.lower() == "www-authenticate"]:
+            del headers[key]
+        logger.warning(
+            "mcp_proxy: egress server=%s upstream 401 with injected token; "
+            "dropped upstream WWW-Authenticate to avoid cross-resource PRM mismatch",
+            server_name,
+        )
+    return headers
+
+
+async def _mcp_proxy_streaming(
+    *,
+    proxy_client: httpx.AsyncClient,
+    upstream_url: str,
+    request_body: bytes,
+    forward_headers: dict[str, str],
+    query_params: dict[str, str],
+    proxy_timeout: float,
+    max_body_bytes: int,
+    egress_token_injected: bool,
+    server_name: str,
+    owns_client: bool,
+    on_client_owned: Callable[[], None],
+) -> StreamingResponse:
+    """Forward an unfiltered MCP response to the client as the upstream produces it.
+
+    Every method except a tools/list the filter must rewrite comes through here;
+    that one needs the whole body in hand and keeps the buffered path. Streaming
+    is what lets a tool run longer than an intermediary's idle timeout: the first
+    byte, and each SSE keep-alive after it, leaves the gateway immediately
+    instead of being held until the upstream finishes.
+
+    The open response outlives this function, because StreamingResponse consumes
+    the iterator after the handler has returned, so the caller stops closing the
+    client once ``on_client_owned`` fires and cleanup moves here. ``owns_client``
+    stays false for the egress path's pooled client, which is process-lived and
+    must never be closed per request.
+    """
+    deadline = asyncio.get_running_loop().time() + proxy_timeout
+
+    # The read timeout is disabled: a streaming upstream is idle between chunks
+    # by design, and tripping on that is the bug this path exists to avoid. The
+    # absolute deadline bounds the whole exchange instead.
+    stream_ctx = proxy_client.stream(
+        "POST",
+        upstream_url,
+        content=request_body,
+        headers=forward_headers,
+        params=query_params,
+        timeout=httpx.Timeout(proxy_timeout, read=None),
+    )
+    # A failure here leaves nothing to unwind, and the caller's except blocks
+    # map it onto the same 502/504 the buffered path returns.
+    upstream_response = await asyncio.wait_for(
+        stream_ctx.__aenter__(),
+        timeout=proxy_timeout,
+    )
+
+    status_code = upstream_response.status_code
+    content_type = upstream_response.headers.get("content-type", "application/json")
+    response_headers = _mcp_response_headers(
+        dict(upstream_response.headers),
+        status_code=status_code,
+        egress_token_injected=egress_token_injected,
+        server_name=server_name,
+    )
+
+    closed = False
+
+    async def _cleanup() -> None:
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        try:
+            await stream_ctx.__aexit__(None, None, None)
+        except Exception:  # nosec B110 # noqa: BLE001 - best-effort stream close
+            pass
+        if owns_client and not proxy_client.is_closed:
+            await proxy_client.aclose()
+
+    async def _body_iterator():
+        total_bytes = 0
+        # Decoded, not raw: the forwarded-header allowlist drops Content-Encoding,
+        # so a gzipping upstream's raw bytes would reach the client unlabelled.
+        # This matches what the buffered path hands back.
+        #
+        # Each wait is bounded by what is left of the deadline, so an upstream
+        # that goes silent is cut at the same moment a slow one is. Iterating
+        # with `async for` would only notice on the next chunk, which for a hung
+        # upstream never arrives.
+        iterator = upstream_response.aiter_bytes().__aiter__()
+        try:
+            while True:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    raise TimeoutError("mcp proxy stream duration exceeded")
+                try:
+                    chunk = await asyncio.wait_for(anext(iterator), timeout=remaining)
+                except StopAsyncIteration:
+                    break
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > max_body_bytes:
+                    # The status line is already on the wire, so this cannot
+                    # become a 413. Aborting the stream is the only signal left.
+                    logger.error(
+                        "mcp_proxy(stream): server=%s exceeded %s bytes; aborting",
+                        server_name,
+                        max_body_bytes,
+                    )
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Upstream MCP response exceeded {max_body_bytes} bytes",
+                    )
+                yield chunk
+        except TimeoutError:
+            logger.error(
+                "mcp_proxy(stream): server=%s not complete after the %ss deadline",
+                server_name,
+                proxy_timeout,
+            )
+            raise
+        finally:
+            # Runs before the BackgroundTask on a client disconnect, and the
+            # BackgroundTask is not guaranteed to run at all once iteration has
+            # raised, so cleanup is idempotent and happens in both places.
+            await _cleanup()
+
+    on_client_owned()
+    return StreamingResponse(
+        _body_iterator(),
+        status_code=status_code,
+        media_type=content_type,
+        headers=response_headers,
+        background=BackgroundTask(_cleanup),
+    )
+
+
 @app.post("/mcp-proxy/{server_name:path}", dependencies=[Depends(verify_mcp_proxy_token)])
 async def mcp_proxy(
     server_name: str,
@@ -9578,7 +9738,32 @@ async def mcp_proxy(
     else:
         proxy_client = httpx.AsyncClient(timeout=proxy_timeout)
         close_proxy_client = True
+    # Only a tools/list the filter must rewrite needs the whole body; everything
+    # else -- every tools/call, and so every long-running tool -- is forwarded
+    # chunk by chunk so no intermediary sees an idle connection.
+    stream_response = filter_enabled is False or incoming_method != "tools/list"
+
     try:
+        if stream_response:
+
+            def _hand_over_client() -> None:
+                nonlocal close_proxy_client
+                close_proxy_client = False
+
+            return await _mcp_proxy_streaming(
+                proxy_client=proxy_client,
+                upstream_url=upstream_url,
+                request_body=request_body,
+                forward_headers=forward_headers,
+                query_params=dict(request.query_params),
+                proxy_timeout=proxy_timeout,
+                max_body_bytes=max_body_bytes,
+                egress_token_injected=egress_token_injected,
+                server_name=server_name,
+                owns_client=close_proxy_client,
+                on_client_owned=_hand_over_client,
+            )
+
         # The httpx timeout applies to each read, not to the whole exchange. An
         # upstream that keeps sending (SSE keep-alives) never trips it, so the
         # overall deadline is what releases the connection (#1890). nginx's
@@ -9642,7 +9827,8 @@ async def mcp_proxy(
         ) from exc
     finally:
         # The pooled (shared) client is process-lived and reused; only the
-        # per-call non-egress client is closed here.
+        # per-call non-egress client is closed here, and not when a streaming
+        # response has taken ownership of it (it closes it when the body ends).
         if close_proxy_client:
             await proxy_client.aclose()
 
@@ -9660,24 +9846,12 @@ async def mcp_proxy(
     # cannot dictate response-header policy on the gateway. The
     # allowlist itself is the auditable enforcement point -- adding to
     # it requires a security review (see comment on the constant).
-    response_headers = _select_forwarded_response_headers(upstream_headers)
-
-    # Egress trust boundary: when we injected a vaulted egress token and the
-    # upstream still 401s, the token is bad/insufficient (e.g. a Slack bot token
-    # where mcp.slack.com requires a user token). The upstream's WWW-Authenticate
-    # advertises the UPSTREAM's resource_metadata; relaying it makes the MCP
-    # client chase the upstream's PRM and fail the cross-resource check against
-    # the gateway URL it connected to. Drop it so the client does not see a
-    # foreign resource identifier. (Re-consent is surfaced on the token-requiring
-    # methods via the URL-mode elicitation, not via this passthrough 401.)
-    if egress_token_injected and status_code == 401:
-        for key in [k for k in response_headers if k.lower() == "www-authenticate"]:
-            del response_headers[key]
-        logger.warning(
-            "mcp_proxy: egress server=%s upstream 401 with injected token; "
-            "dropped upstream WWW-Authenticate to avoid cross-resource PRM mismatch",
-            server_name,
-        )
+    response_headers = _mcp_response_headers(
+        upstream_headers,
+        status_code=status_code,
+        egress_token_injected=egress_token_injected,
+        server_name=server_name,
+    )
 
     if not should_filter:
         # Forward the upstream body and content_type unchanged. Many MCP

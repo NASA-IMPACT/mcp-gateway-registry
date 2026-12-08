@@ -1460,9 +1460,11 @@ class Settings(BaseSettings):
         default=2 * 1024 * 1024,
         ge=1024,
         description=(
-            "Maximum buffered size for MCP tools/list upstream responses "
-            "before the proxy hop returns 413. Raise only for servers "
-            "with unusually large tool catalogs."
+            "Maximum size of an MCP upstream response the proxy hop will "
+            "carry. A buffered tools/list over this returns 413; a streamed "
+            "response over it is aborted mid-body, the status line having "
+            "already been sent. Raise only for servers with unusually large "
+            "tool catalogs or tool results."
         ),
     )
     mcp_proxy_timeout: float = Field(
@@ -1471,11 +1473,14 @@ class Settings(BaseSettings):
         description=(
             "Timeout (seconds) for the auth-server proxy hop's upstream MCP "
             "request, response included: an upstream that keeps the response "
-            "open is cut with a 504 when it expires. Raise for servers with "
+            "open is cut with a 504 when it expires, and a response already "
+            "streaming is aborted at the same deadline. Raise for servers with "
             "long-running tools. The generated "
             "/mcp-proxy/ nginx blocks derive their proxy_read_timeout from this "
             "value (plus a 30s buffer), so raising it lifts the whole proxy "
-            "chain; no separate nginx change is needed."
+            "chain; no separate nginx change is needed. Everything except a "
+            "tools/list the filter must rewrite is forwarded chunk by chunk, so "
+            "an intermediary's idle timer sees traffic throughout the call."
         ),
     )
     tool_filter_audit_log_level: str = Field(

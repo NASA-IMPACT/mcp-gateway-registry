@@ -8323,11 +8323,18 @@ class TestMcpProxyUnsupportedMethods:
 
 @pytest.mark.unit
 class TestMcpProxyOverallDeadline:
-    """MCP_PROXY_TIMEOUT bounds the whole buffered exchange, not only each read,
-    so an upstream that keeps sending cannot hold a connection forever."""
+    """MCP_PROXY_TIMEOUT bounds the whole exchange, not only each read, so an
+    upstream that keeps sending cannot hold a connection forever.
+
+    The two paths report that differently. A buffered tools/list has sent
+    nothing yet, so it still answers 504. A streamed response has its status
+    line on the wire before the deadline can fire, so the only thing left to do
+    is cut the body. Both are bounded, and both leave the stream context so the
+    connection returns to the pool.
+    """
 
     @pytest.mark.parametrize("egress", [False, True], ids=["plain-client", "egress-pool"])
-    def test_endless_upstream_stream_returns_504_in_bounded_time(self, egress):
+    def test_endless_upstream_stream_is_cut_in_bounded_time(self, egress):
         import auth_server.server as server_module
 
         patch_cm, stream_calls, stream_cm = _patch_upstream_client(_endless_sse_upstream_response())
@@ -8343,14 +8350,42 @@ class TestMcpProxyOverallDeadline:
         ):
             client = TestClient(server_module.app)
             started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                client.post(
+                    "/mcp-proxy/github",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "search", "arguments": {}},
+                    },
+                    headers=_mcp_proxy_token_headers(server_name="github"),
+                )
+            elapsed = time.monotonic() - started
+
+        assert elapsed < 5.0
+        assert stream_calls["n"] == 1
+        # Leaving the stream context is what returns the connection to the pool.
+        stream_cm.__aexit__.assert_awaited_once()
+
+    def test_endless_upstream_on_the_buffered_path_still_returns_504(self):
+        """tools/list with the filter on is the one method that still buffers."""
+        import auth_server.server as server_module
+
+        patch_cm, stream_calls, stream_cm = _patch_upstream_client(_endless_sse_upstream_response())
+
+        with (
+            patch.object(server_module.settings, "egress_auth_enabled", False),
+            patch.object(server_module, "_read_mcp_proxy_timeout", return_value=0.2),
+            patch.object(server_module, "_read_mcp_filter_enabled", return_value=True),
+            _patch_scope_repo_allow_all(),
+            patch_cm,
+        ):
+            client = TestClient(server_module.app)
+            started = time.monotonic()
             response = client.post(
                 "/mcp-proxy/github",
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "tools/call",
-                    "params": {"name": "search", "arguments": {}},
-                },
+                json={"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
                 headers=_mcp_proxy_token_headers(server_name="github"),
             )
             elapsed = time.monotonic() - started
@@ -8359,5 +8394,4 @@ class TestMcpProxyOverallDeadline:
         assert response.json()["detail"] == "Upstream MCP server timed out"
         assert elapsed < 5.0
         assert stream_calls["n"] == 1
-        # Leaving the stream context is what returns the connection to the pool.
         stream_cm.__aexit__.assert_awaited_once()
