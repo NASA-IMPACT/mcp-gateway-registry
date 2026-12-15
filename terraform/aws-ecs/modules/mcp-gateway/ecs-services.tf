@@ -1144,10 +1144,6 @@ module "ecs_service_registry" {
           value = local.keycloak_selected ? "true" : "false"
         },
         {
-          name  = "KEYCLOAK_CA_BUNDLE"
-          value = var.keycloak_ca_bundle
-        },
-        {
           name  = "KEYCLOAK_REALM"
           value = var.keycloak_realm
         },
