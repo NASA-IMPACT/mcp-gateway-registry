@@ -2630,3 +2630,15 @@ variable "alb_idle_timeout" {
     error_message = "alb_idle_timeout must be between 1 and 4000 seconds (the AWS limit)."
   }
 }
+
+# Private DNS needs a private hosted zone; HTTP does not. Default keeps today's.
+variable "service_discovery_namespace_type" {
+  description = "Cloud Map namespace kind for Service Connect: private_dns or http."
+  type        = string
+  default     = "private_dns"
+
+  validation {
+    condition     = contains(["private_dns", "http"], var.service_discovery_namespace_type)
+    error_message = "service_discovery_namespace_type must be private_dns or http."
+  }
+}

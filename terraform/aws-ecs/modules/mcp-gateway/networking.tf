@@ -1,11 +1,48 @@
 # Networking resources for MCP Gateway Registry
 
-# Service Discovery Namespace
+# Service Discovery Namespace. Service Connect takes either kind; only the
+# private DNS one needs a private hosted zone, which some accounts deny.
+locals {
+  private_dns_namespace = var.service_discovery_namespace_type == "private_dns"
+
+  # Exactly one of the two exists, so one() of the concatenation is it.
+  service_discovery_namespace_arn = one(concat(
+    aws_service_discovery_private_dns_namespace.mcp[*].arn,
+    aws_service_discovery_http_namespace.mcp[*].arn,
+  ))
+  service_discovery_namespace_id = one(concat(
+    aws_service_discovery_private_dns_namespace.mcp[*].id,
+    aws_service_discovery_http_namespace.mcp[*].id,
+  ))
+  service_discovery_namespace_name = one(concat(
+    aws_service_discovery_private_dns_namespace.mcp[*].name,
+    aws_service_discovery_http_namespace.mcp[*].name,
+  ))
+}
+
 resource "aws_service_discovery_private_dns_namespace" "mcp" {
+  count = local.private_dns_namespace ? 1 : 0
+
   name        = "${local.name_prefix}.local"
   description = "Service discovery namespace for MCP Gateway Registry"
   vpc         = var.vpc_id
   tags        = local.common_tags
+}
+
+# Same name, so SERVICE_CONNECT_NAMESPACE and every alias read the same either way.
+resource "aws_service_discovery_http_namespace" "mcp" {
+  count = local.private_dns_namespace ? 0 : 1
+
+  name        = "${local.name_prefix}.local"
+  description = "Service discovery namespace for MCP Gateway Registry"
+  tags        = local.common_tags
+}
+
+# Indexing an existing resource is a move, not a replacement: without this a
+# deployment on the default would destroy its namespace and every service with it.
+moved {
+  from = aws_service_discovery_private_dns_namespace.mcp
+  to   = aws_service_discovery_private_dns_namespace.mcp[0]
 }
 
 # CloudFront managed prefix list (for allowing CloudFront or other CDN IPs)
