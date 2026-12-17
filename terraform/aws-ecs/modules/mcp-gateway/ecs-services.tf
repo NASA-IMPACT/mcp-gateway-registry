@@ -76,7 +76,7 @@ module "ecs_service_auth" {
 
   # Enable Service Connect
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 8888
@@ -1042,7 +1042,7 @@ module "ecs_service_registry" {
 
   # Enable Service Connect
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [
       {
         client_alias = {
@@ -2049,7 +2049,7 @@ module "ecs_service_registry" {
         # Enables Python health checker to resolve both short names and FQDNs.
         {
           name  = "SERVICE_CONNECT_NAMESPACE"
-          value = aws_service_discovery_private_dns_namespace.mcp.name
+          value = local.service_discovery_namespace_name
         },
         # GitHub private repo auth (SKILL.md fetching)
         {
@@ -2583,7 +2583,7 @@ module "ecs_service_currenttime" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 8000
@@ -2721,7 +2721,7 @@ module "ecs_service_mcpgw" {
   )
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 8003
@@ -3016,7 +3016,7 @@ module "ecs_service_openapi_mcp" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = local.openapi_mcp_port
@@ -3256,7 +3256,7 @@ module "ecs_service_realserverfaketools" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 8002
@@ -3382,7 +3382,7 @@ module "ecs_service_flight_booking_agent" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 9000
@@ -3520,7 +3520,7 @@ module "ecs_service_travel_assistant_agent" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 9000

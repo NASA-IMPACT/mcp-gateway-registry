@@ -71,19 +71,19 @@ output "efs_access_points" {
 # Service Discovery outputs
 output "service_discovery_namespace_id" {
   description = "MCP Gateway Registry service discovery namespace ID"
-  value       = aws_service_discovery_private_dns_namespace.mcp.id
+  value       = local.service_discovery_namespace_id
   sensitive   = false
 }
 
 output "service_discovery_namespace_arn" {
   description = "MCP Gateway Registry service discovery namespace ARN"
-  value       = aws_service_discovery_private_dns_namespace.mcp.arn
+  value       = local.service_discovery_namespace_arn
   sensitive   = false
 }
 
 output "service_discovery_namespace_hosted_zone_id" {
-  description = "MCP Gateway Registry service discovery namespace hosted zone ID"
-  value       = aws_service_discovery_private_dns_namespace.mcp.hosted_zone
+  description = "MCP Gateway Registry service discovery namespace hosted zone ID. Null for an http namespace."
+  value       = one(aws_service_discovery_private_dns_namespace.mcp[*].hosted_zone)
   sensitive   = false
 }
 

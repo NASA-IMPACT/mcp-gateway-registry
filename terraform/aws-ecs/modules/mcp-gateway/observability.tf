@@ -168,7 +168,7 @@ module "ecs_service_metrics" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [
       {
         client_alias = {
@@ -527,7 +527,7 @@ module "ecs_service_grafana" {
   }
 
   service_connect_configuration = {
-    namespace = aws_service_discovery_private_dns_namespace.mcp.arn
+    namespace = local.service_discovery_namespace_arn
     service = [{
       client_alias = {
         port     = 3000
